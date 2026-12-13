@@ -1,56 +1,26 @@
 ---
 name: claudetweet
-description: Read X/Twitter posts, full threads and their replies without the user copy-pasting anything. Use whenever the user shares an x.com or twitter.com link (or fxtwitter/vxtwitter/fixupx link), or asks you to read, summarize or discuss a tweet, thread or its replies. Fetching x.com directly fails for agents (login wall, JavaScript, blocking), so use this instead.
+description: Read X/Twitter posts, threads and replies from a link, no copy-pasting needed. Use when the user shares an x.com or twitter.com link or asks about a tweet, thread or its replies.
 ---
 
 # claudetweet
 
-Reads a post, its thread and its replies through the free [FxTwitter API](https://docs.fxembed.com/api/twitter/). No login, no API key. Needs `curl` and `jq`.
+x.com blocks agents, so don't fetch it. Use the free FxTwitter API instead (no key needed). The post ID is the number after `/status/` in the link.
 
-Don't fetch x.com or twitter.com directly. It won't work.
+**Thread:** `curl -s https://api.fxtwitter.com/2/thread/{id}`
+`.thread[]` is the post's whole chain in order: the posts it replies to plus the author's follow-ups.
 
-## Usage
+**Replies:** `curl -s https://api.fxtwitter.com/2/conversation/{id}`
+- `.replies[]` is sorted by likes. Add `ranking_mode=recency` for newest first. It also contains the author's own thread posts, so skip IDs already in `.thread`.
+- `.replying_to.status` is each reply's parent ID; use it to build the reply tree.
+- More pages: add `cursor=<.cursor.bottom>` (URL-encoded). A cursor is always returned, so stop when `.replies` comes back empty.
 
-Run the bundled script with the link the user gave you (`scripts/` is next to this file):
+Responses are verbose, so trim them with jq:
 
 ```bash
-bash <skill-dir>/scripts/claudetweet.sh "https://x.com/user/status/1234567890"
+jq '[.thread[]?, .replies[]?] | map({id, user: .author.screen_name, text, likes, parent: .replying_to.status, quote: .quote.text, media: [.media.all[]?.url]})'
 ```
 
-It prints Markdown:
-- **Thread**: the linked post plus its whole chain in order. That's the parent posts it replies to and the author's own follow-up posts. The post the user linked is marked `(linked post)`.
-- **Replies**: replies from other people as a nested tree, sorted by likes. Each reply shows which thread post it answers.
-- Quote tweets, polls, link cards, X Articles (long-form), community notes, media links and engagement stats.
+Posts can also have `.quote`, `.poll`, `.article` (long-form posts) and `.community_note`. Photos and videos can be downloaded from `.media.all[].url`.
 
-Options:
-
-| Flag | Use |
-|---|---|
-| `--no-replies` | Only the post and thread. Faster; use when the user only wants the post or thread. |
-| `--max-pages N` | Pages of replies to fetch (default 5, about 30 replies per page). Raise it for big threads. |
-| `--sort likes\|recency\|relevance` | Reply order (default `likes`). |
-| `--json` | Raw JSON `{thread, replies}` if you need fields the Markdown leaves out. |
-
-Any URL format works: x.com, twitter.com, mobile links, fxtwitter/vxtwitter/fixupx, with `?s=20` and similar suffixes, or a bare numeric ID.
-
-## Media
-
-Media comes back as direct URLs. For photos and video thumbnails (`pbs.twimg.com`), download the image and look at it if what's in it matters to the user's question. You can't watch videos. Say so if the video looks important, and work from the thumbnail and text.
-
-## Without the script
-
-If you can't run the script, call the API yourself:
-
-- `GET https://api.fxtwitter.com/2/thread/{id}`: the post plus its thread, in `.thread[]`.
-- `GET https://api.fxtwitter.com/2/conversation/{id}`: the post plus replies in `.replies[]`. It also includes the author's own thread posts, so drop IDs you already have from `.thread`. Each reply has `.replying_to.status` (its parent ID) for building the tree.
-- Pagination: add `?cursor=<.cursor.bottom>` (URL-encoded). The API always returns a cursor, even on the last page, so stop when `.replies` comes back empty.
-
-## Limits
-
-- Deleted, private (protected) and some age-restricted posts can't be fetched. The script exits non-zero with FxTwitter's error message. Tell the user and ask them to paste the text.
-- Very large reply sections are capped by `--max-pages`. Mention when you've only read part of them.
-- FxTwitter is a free community service and can be slow or down. Retry once before giving up.
-
-## How to answer
-
-Answer what the user actually asked (summary, specific reply, opinion, and so on). Don't dump the whole output back at them. When you quote a post, attribute it with the @handle, and link to it when it's useful.
+If `.code` isn't 200, the post is deleted, private or unavailable. Tell the user and ask them to paste it.
